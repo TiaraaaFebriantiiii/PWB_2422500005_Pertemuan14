@@ -6,12 +6,14 @@ class Pesanan_controller extends CI_Controller
     public function __construct()
     {
         parent::__construct();
-        $this->load->model('Keranjang_model');
-        $this->load->model('Keranjang_produk_model');
-        $this->load->model('Produk_model');
-        $this->load->model('Produk_gambar_model');
-        $this->load->model('Pesanan_model');
-        $this->load->model('Pesanan_produk_model');
+        $this->load->model('keranjang_model');
+        $this->load->model('keranjang_produk_model');
+        $this->load->model('produk_model');
+        $this->load->model('produk_gambar_model');
+        $this->load->model('pesanan_model');
+        $this->load->model('pesanan_produk_model');
+        $this->load->model('pembayaran_model');
+        $this->load->model('pengiriman_model');
         if (!$this->session->has_userdata('pelanggan_login')) {
             redirect('login');
             die;
@@ -20,10 +22,8 @@ class Pesanan_controller extends CI_Controller
 
     public function index()
     {
-        // ambil id pelanggan dari session
         $pelanggan_id = $this->session->userdata('id');
-        // cek apakah ada pesanan yang sudah dibuat oleh pelanggan tersebut
-        $pesanan = $this->Pesanan_model->get_by_pelanggan($pelanggan_id);
+        $pesanan = $this->pesanan_model->get_by_pelanggan($pelanggan_id);
         if (!$pesanan) {
             $this->session->set_flashdata('message', '<div class="alert alert-info">Anda belum memiliki pesanan.</div>');
             redirect('keranjang');
@@ -33,19 +33,21 @@ class Pesanan_controller extends CI_Controller
         $data['pesanan'] = [];
         foreach ($pesanan as $item) {
             $id_pesanan = $item['id_pesanan'];
-            $pesanan_produk = $this->Pesanan_produk_model->get_by_id_pesanan($id_pesanan);
+            $pesanan_produk = $this->pesanan_produk_model->get_by_id_pesanan($id_pesanan);
             $produk_data = [];
             foreach ($pesanan_produk as $produk_item) {
-                $produk = $this->Produk_model->get_by_id($produk_item['produk_id']);
+                $produk = $this->produk_model->get_by_id($produk_item['produk_id']);
                 if ($produk) {
-                    // ambil gambar produk
-                    $gambar_produk = $this->Produk_gambar_model->get_by_produk_id($produk_item['produk_id']);
+                    $gambar_produk = $this->produk_gambar_model->get_by_produk_id($produk_item['produk_id']);
                     $produk_item['harga'] = $produk['harga'];
                     $produk_item['nama_produk'] = $produk['nama'];
                     $produk_item['gambar'] = !empty($gambar_produk) ? base_url('uploads/produk/' . $gambar_produk[0]['nama_gambar']) : null;
                     $produk_data[] = $produk_item;
                 }
             }
+            $pembayaran = $this->pembayaran_model->get_by_pesanan($id_pesanan);
+            $item['status_pembayaran'] = $pembayaran ? $pembayaran['status'] : null;
+            $item['pengiriman'] = $this->pengiriman_model->get_by_pesanan($id_pesanan);
             $item['produk'] = $produk_data;
             $data['pesanan'][] = $item;
         }
@@ -58,39 +60,33 @@ class Pesanan_controller extends CI_Controller
     {
         $pelanggan_id = $this->session->userdata('id');
         $id_keranjang = $this->input->post('keranjang_id');
-        // cek apakah ada id keranjang di table keranjang dan apakah id keranjang tersebut milik pelanggan yang login
-        $keranjang = $this->Keranjang_model->getKeranjangByIdAndPelanggan($id_keranjang, $pelanggan_id);
+        $keranjang = $this->keranjang_model->getKeranjangByIdAndPelanggan($id_keranjang, $pelanggan_id);
         if (!$keranjang) {
             $this->session->set_flashdata('message', '<div class="alert alert-danger">Keranjang tidak ditemukan.</div>');
             redirect('keranjang');
             return;
         }
-        // jika ada, ambil semau data keranjang produk berdasarkan id keranjang
-        $keranjang_produk = $this->Keranjang_produk_model->get_by_keranjang($id_keranjang);
-        // input data pesanan
+        $keranjang_produk = $this->keranjang_produk_model->get_by_keranjang($id_keranjang);
         $data_pesanan = [
             'pelanggan_id' => $pelanggan_id,
             'tanggal_pesanan' => date('Y-m-d H:i:s'),
             'total_pesanan' => $keranjang['total'],
         ];
 
-        $id_pesanan = $this->Pesanan_model->tambah($data_pesanan);
+        $id_pesanan = $this->pesanan_model->tambah($data_pesanan);
         if (!$id_pesanan) {
             $this->session->set_flashdata('message', '<div class="alert alert-danger">Gagal menambahkan pesanan.</div>');
             redirect('keranjang');
             return;
         }
 
-        // data produk disini isinya pesanan_id, produk_id dan jumlah.
-        // $data_produk = [];
         foreach ($keranjang_produk as $item) {
             $data_produk = [
                 'pesanan_id' => $id_pesanan,
                 'produk_id' => $item['produk_id'],
                 'jumlah' => $item['jumlah'],
             ];
-            // update stok produk
-            $produk = $this->Produk_model->get_by_id($item['produk_id']);
+            $produk = $this->produk_model->get_by_id($item['produk_id']);
             if ($produk) {
                 $stok_baru = $produk['stok'] - $item['jumlah'];
                 if ($stok_baru < 0) {
@@ -98,16 +94,13 @@ class Pesanan_controller extends CI_Controller
                     redirect('keranjang');
                     return;
                 }
-                $this->Produk_model->ubah(['stok' => $stok_baru], $item['produk_id']);
+                $this->produk_model->ubah(['stok' => $stok_baru], $item['produk_id']);
             }
-            // input data pesanan produk
-            $this->Pesanan_produk_model->tambah($data_produk);
+            $this->pesanan_produk_model->tambah($data_produk);
         }
 
-        // hapus keranjang
-        $this->Keranjang_model->hapus($id_keranjang);
-        // hapus juga keranjang produk
-        $this->Keranjang_produk_model->hapus($id_keranjang);
+        $this->keranjang_model->hapus($id_keranjang);
+        $this->keranjang_produk_model->hapus($id_keranjang);
         $this->session->set_flashdata('message', '<div class="alert alert-success">Pesanan berhasil dibuat.</div>');
         redirect('pesanan');
     }
